@@ -29,6 +29,7 @@ This will:
 - **Grok / xAI** (Added via Desktop key)
 - **Perplexity** (Search enabled)
 - **OpenAI** (Fallback)
+- **Anthropic Claude**
 
 ## 🚀 Quick Start
 

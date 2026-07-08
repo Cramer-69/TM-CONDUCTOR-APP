@@ -32,7 +32,8 @@ class InteractiveCLI:
             "• [green]Google Gemini[/green] (Primary)\n"
             "• [blue]Grok / xAI[/blue]\n"
             "• [yellow]Perplexity[/yellow]\n"
-            "• [white]OpenAI[/white]",
+            "• [white]OpenAI[/white]\n"
+            "• [magenta]Anthropic Claude[/magenta]",
             border_style="cyan"
         ))
         
