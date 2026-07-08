@@ -9,6 +9,7 @@ from pathlib import Path
 # Gracefully handle optional dependencies
 GOOGLE_AVAILABLE = False
 OPENAI_AVAILABLE = False
+ANTHROPIC_AVAILABLE = False
 
 try:
     import google.generativeai as genai
@@ -19,6 +20,12 @@ except (ImportError, Exception) as e:
 try:
     from openai import OpenAI
     OPENAI_AVAILABLE = True
+except (ImportError, Exception) as e:
+    pass
+
+try:
+    import anthropic
+    ANTHROPIC_AVAILABLE = True
 except (ImportError, Exception) as e:
     pass
 
@@ -41,7 +48,7 @@ class ConductorAgent:
         """Initialize the conductor agent.
         
         Args:
-            provider: AI provider ('google', 'grok', 'openai', 'perplexity', or 'auto')
+            provider: AI provider ('google', 'grok', 'openai', 'anthropic', 'perplexity', or 'auto')
         """
         # Try to initialize retriever, but don't crash if it fails
         try:
@@ -65,8 +72,13 @@ class ConductorAgent:
             elif OPENAI_AVAILABLE and settings.openai_api_key:
                 self.provider = "openai"
                 self.model = "gpt-4o-mini"
+            elif ANTHROPIC_AVAILABLE and settings.anthropic_api_key:
+                self.provider = "anthropic"
+                self.model = "claude-3-5-haiku-latest"
             else:
-                raise ValueError("No AI provider available. Install google-generativeai or openai.")
+                raise ValueError(
+                    "No AI provider available. Install google-generativeai, openai, or anthropic."
+                )
         
         # Initialize Skills
         skills_path = Path(__file__).parent.parent / "skills"
@@ -104,6 +116,12 @@ class ConductorAgent:
                 if not settings.openai_api_key:
                     raise ValueError("OpenAI API key not configured")
                 self.client = OpenAI(api_key=settings.openai_api_key)
+            elif self.provider == "anthropic":
+                if not ANTHROPIC_AVAILABLE:
+                    raise ValueError("Anthropic SDK is not installed")
+                if not settings.anthropic_api_key:
+                    raise ValueError("Anthropic API key not configured")
+                self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
             elif self.provider == "perplexity":
                 if not settings.perplexity_api_key:
                     raise ValueError("Perplexity API key not configured")
@@ -230,6 +248,19 @@ Please provide a helpful answer based on this context. Cite which conversations/
                     max_tokens=1000
                 )
                 answer = response.choices[0].message.content
+            elif self.provider == "anthropic":
+                # Use Anthropic
+                response = self.client.messages.create(
+                    model=self.model,
+                    max_tokens=1000,
+                    system=system_prompt,
+                    messages=[
+                        {"role": "user", "content": user_prompt}
+                    ],
+                )
+                answer = "".join(
+                    block.text for block in response.content if hasattr(block, "text")
+                )
             elif self.provider == "perplexity":
                 # Use Perplexity
                 response = self.client.post(
@@ -332,24 +363,43 @@ Please provide a helpful answer based on this context. Cite which conversations/
 
         # Stream response
         try:
-            stream = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=0.7,
-                max_tokens=1000,
-                stream=True
-            )
-            
-            # First yield sources
-            yield {'type': 'sources', 'data': sources}
-            
-            # Then stream response
-            for chunk in stream:
-                if chunk.choices[0].delta.content:
-                    yield {'type': 'content', 'data': chunk.choices[0].delta.content}
+            # Anthropic SDK streaming shape differs from OpenAI, so use non-stream
+            # response and chunk output for CLI display.
+            if self.provider == "anthropic":
+                response = self.client.messages.create(
+                    model=self.model,
+                    max_tokens=1000,
+                    system=system_prompt,
+                    messages=[
+                        {"role": "user", "content": user_prompt}
+                    ],
+                )
+                answer = "".join(
+                    block.text for block in response.content if hasattr(block, "text")
+                )
+                yield {'type': 'sources', 'data': sources}
+                chunk_size = 120
+                for i in range(0, len(answer), chunk_size):
+                    yield {'type': 'content', 'data': answer[i : i + chunk_size]}
+            else:
+                stream = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt}
+                    ],
+                    temperature=0.7,
+                    max_tokens=1000,
+                    stream=True
+                )
+                
+                # First yield sources
+                yield {'type': 'sources', 'data': sources}
+                
+                # Then stream response
+                for chunk in stream:
+                    if chunk.choices[0].delta.content:
+                        yield {'type': 'content', 'data': chunk.choices[0].delta.content}
                     
         except Exception as e:
             logger.error(f"Error streaming response: {e}")
